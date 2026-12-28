@@ -53,6 +53,12 @@ message.
 | `RpcError` | The ONC RPC layer rejected the call or the reply was malformed. |
 | `Vxi11DeviceError` | The VXI-11 device returned a non-zero error code. |
 
+## Documentation
+
+Full documentation, built with Sphinx, lives in [`docs/`](docs/): protocol
+overview, implementation notes, usage, API reference and known deviations.
+Runnable examples live in [`examples/`](examples/).
+
 ## Tests
 
 ```bash
