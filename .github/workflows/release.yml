@@ -1,0 +1,136 @@
+# Publish the package to PyPI when a version tag is pushed.
+#
+# This workflow triggers only on a push of a tag matching `v*`. It has no
+# `workflow_dispatch` trigger and no `release` trigger, so a branch push, a pull
+# request, a manual dispatch or a GitHub release event cannot fire it. The
+# GitHub Release page is created by the final `release` job after a successful
+# publish; it is an output of the run, never a trigger.
+#
+# The tagged commit is gated before anything is published: `test` runs the same
+# checks CI runs, `build` produces and verifies the distributions, and only then
+# does `deploy` publish them and `release` create the GitHub Release.
+#
+# Required manual setup before the first tag is pushed:
+#
+#   1. Register the project on PyPI as a pending publisher (or create it) for the
+#      name `scietex.vxi11`.
+#   2. Add a trusted publisher on PyPI with:
+#        - owner:       bond-anton
+#        - repository:  scietex.vxi11
+#        - workflow:    release.yml
+#        - environment: pypi
+#   3. Create the `pypi` environment on GitHub (Settings -> Environments).
+#
+# Until all three are done, a `v*` tag push fails at the `deploy` job's publish
+# step. No API token or password is configured anywhere: publishing uses OIDC
+# trusted publishing only.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test,lint]"
+      - name: Check formatting with ruff
+        run: ruff format --check src tests
+      - name: Lint with ruff
+        run: ruff check src tests
+      - name: Type check with ty
+        run: ty check src
+      - name: Test with pytest
+        run: pytest -q
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+      - name: Upload distribution artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      # Mandatory for PyPI trusted publishing.
+      id-token: write
+      # A job-level block replaces the workflow-level one, so restate the read
+      # scope instead of silently dropping it.
+      contents: read
+    steps:
+      - name: Download distribution artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - name: Publish package
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          attestations: true
+
+  release:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build release notes from the changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { in_section = 1; next }
+            in_section && /^## / { exit }
+            in_section { print }
+          ' CHANGELOG.md > release-notes.md
+          # Drop leading and trailing blank lines so the body starts and ends
+          # with actual content.
+          sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' release-notes.md
+          sed -i '/./,$!d' release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "CHANGELOG.md has no section for $version" >&2
+            exit 1
+          fi
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Idempotent: a re-run after a successful publish finds the release
+          # already there, so refresh its notes instead of failing on create.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" --notes-file release-notes.md --latest --verify-tag
+          fi
