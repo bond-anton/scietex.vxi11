@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+### Added
+
+- Sphinx documentation under `docs/`, published on Read the Docs, covering the
+  VXI-11 standard, the implementation, usage, API reference and known
+  deviations.
+- Runnable examples under `examples/` with a README.
+- `Documentation` project URL in `pyproject.toml`.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

@@ -28,6 +28,7 @@ dependencies = []
 "Homepage" = "https://github.com/bond-anton/scietex.vxi11"
 "Repository" = "https://github.com/bond-anton/scietex.vxi11"
 "Bug Tracker" = "https://github.com/bond-anton/scietex.vxi11/issues"
+"Documentation" = "https://scietexvxi11.readthedocs.io/"
 
 [project.optional-dependencies]
 dev = ["tox>=4.46.0"]
