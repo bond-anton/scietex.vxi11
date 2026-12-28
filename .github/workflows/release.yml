@@ -92,7 +92,18 @@ jobs:
         with:
           name: dist
           path: dist/
+      - name: Check whether the version is already published
+        id: published
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if curl -fsS "https://pypi.org/pypi/scietex.vxi11/${version}/json" >/dev/null; then
+            echo "scietex.vxi11 ${version} is already on PyPI; skipping the upload."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Publish package
+        if: steps.published.outputs.exists != 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           attestations: true
