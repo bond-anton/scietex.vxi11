@@ -2,12 +2,15 @@
 # registry and to pypi.buro-nts.ru, then create the Forgejo release from the
 # matching CHANGELOG.md section.
 #
+# The jobs run in the upstream `python:*` images; they do not ship Node.js, so
+# `uses:` actions cannot run there and the repository is cloned with git.
+#
 # Required repository secrets:
 #   FORGEJO_PACKAGES_TOKEN  - personal access token with the write:package scope
-#                             for a user who has write access to the packages of
-#                             the `Scietex` organisation.
-#   DEVPI_USER / DEVPI_PASSWORD - credentials of the devpi user allowed to
-#                             upload to the `scietex/private` index.
+#                             for a user who can write packages of the `Scietex`
+#                             organisation.
+#   DEVPI_USER / DEVPI_PASSWORD - devpi credentials allowed to upload to the
+#                             `scietex/private` index.
 
 name: Release
 
@@ -21,7 +24,12 @@ jobs:
     container:
       image: python:3.12-bookworm
     steps:
-      - uses: actions/checkout@v6
+      - name: Check out the repository
+        run: |
+          git init -q .
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@git.buro-nts.ru/Scietex/scietex.vxi11.git"
+          git fetch -q --depth 1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -35,38 +43,23 @@ jobs:
       - name: Test with pytest
         run: pytest -q
 
-  build:
+  publish:
     needs: test
     runs-on: amd64
     container:
       image: python:3.12-bookworm
     steps:
-      - uses: actions/checkout@v6
+      - name: Check out the repository
+        run: |
+          git init -q .
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@git.buro-nts.ru/Scietex/scietex.vxi11.git"
+          git fetch -q --depth 1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
       - name: Build sdist and wheel
         run: |
           python -m pip install --upgrade pip build twine
           python -m build
           twine check dist/*
-      - name: Upload distribution artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: dist
-          path: dist/
-
-  deploy:
-    needs: build
-    runs-on: amd64
-    container:
-      image: python:3.12-bookworm
-    steps:
-      - name: Download distribution artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: dist
-          path: dist/
-      - name: Install twine
-        run: |
-          python -m pip install --upgrade pip twine
       - name: Publish to the Forgejo package registry
         env:
           FORGEJO_PACKAGES_TOKEN: ${{ secrets.FORGEJO_PACKAGES_TOKEN }}
@@ -90,16 +83,6 @@ jobs:
           twine upload --non-interactive \
             --repository-url "https://pypi.buro-nts.ru/scietex/private/" \
             -u "${DEVPI_USER}" -p "${DEVPI_PASSWORD}" dist/*
-
-  release:
-    needs: deploy
-    runs-on: amd64
-    container:
-      image: python:3.12-bookworm
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
       - name: Build release notes from the changelog
         run: |
           version="${GITHUB_REF_NAME#v}"

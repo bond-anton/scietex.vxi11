@@ -1,4 +1,7 @@
 # Check formatting, lint and types.
+#
+# The job runs in the upstream `python:*` images; they do not ship Node.js, so
+# `uses:` actions cannot run there and the repository is cloned with git.
 
 name: Python lint
 
@@ -18,7 +21,12 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v6
+      - name: Check out the repository
+        run: |
+          git init -q .
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@git.buro-nts.ru/Scietex/scietex.vxi11.git"
+          git fetch -q --depth 1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
