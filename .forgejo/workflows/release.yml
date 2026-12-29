@@ -75,6 +75,9 @@ jobs:
         env:
           DEVPI_USER: ${{ secrets.DEVPI_USER }}
           DEVPI_PASSWORD: ${{ secrets.DEVPI_PASSWORD }}
+          # pypi.buro-nts.ru presents a certificate signed by the internal
+          # Scietex Buro root CA, which is not in the container trust store.
+          REQUESTS_CA_BUNDLE: .forgejo/buro-root-ca.crt
         run: |
           if [ -z "${DEVPI_USER:-}" ] || [ -z "${DEVPI_PASSWORD:-}" ]; then
             echo "::error::DEVPI_USER or DEVPI_PASSWORD secret is not set" >&2
