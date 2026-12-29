@@ -1,0 +1,65 @@
+# Convert docs/ to MyST-derived wiki pages and push them to this repository's Forgejo wiki.
+
+name: Sync wiki
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - docs/**
+      - examples/**
+      - src/**
+      - scripts/sync_wiki.py
+      - .forgejo/workflows/docs-wiki.yml
+  workflow_dispatch:
+
+concurrency:
+  group: wiki-sync
+  cancel-in-progress: false
+
+jobs:
+  wiki:
+    runs-on: amd64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build wiki pages
+        run: python scripts/sync_wiki.py --out build/wiki
+      - name: Publish wiki
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FORGEJO_TOKEN:-}" ]; then
+            echo "::error::No automatic actions token available; cannot push to the wiki" >&2
+            exit 1
+          fi
+          SHA="${FORGEJO_SHA:-${GITHUB_SHA:-unknown}}"
+          WIKI_URL="https://x-access-token:${FORGEJO_TOKEN}@git.buro-nts.ru/Scietex/scietex.vxi11.wiki.git"
+          rm -rf wiki-repo
+          if ! git clone --depth 1 "${WIKI_URL}" wiki-repo; then
+            echo "Wiki clone failed; initialising an empty repository"
+            mkdir -p wiki-repo
+            git -C wiki-repo init -b main
+            git -C wiki-repo remote add origin "${WIKI_URL}"
+          fi
+          if ! git -C wiki-repo rev-parse --verify HEAD >/dev/null 2>&1; then
+            git -C wiki-repo fetch --depth 1 origin main || true
+            git -C wiki-repo checkout -B main FETCH_HEAD || true
+          fi
+          find wiki-repo -maxdepth 1 -type f -name '*.md' -delete
+          cp build/wiki/*.md wiki-repo/
+          git -C wiki-repo add -A
+          if git -C wiki-repo diff --cached --quiet; then
+            echo "Wiki is up to date"
+            exit 0
+          fi
+          git -C wiki-repo config user.name "forgejo-actions[bot]"
+          git -C wiki-repo config user.email "forgejo-actions[bot]@noreply.git.buro-nts.ru"
+          git -C wiki-repo commit -m "docs: sync wiki from main@${SHA:0:7}"
+          git -C wiki-repo push origin HEAD:main

@@ -1,2 +1,3 @@
+myst-parser>=4,<5
 sphinx>=7,<9
 sphinx-rtd-theme>=2,<4

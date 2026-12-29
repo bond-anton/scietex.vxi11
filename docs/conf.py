@@ -14,11 +14,14 @@ release = __version__
 version = __version__
 
 extensions = [
+    "myst_parser",
     "sphinx.ext.autodoc",
     "sphinx.ext.autosummary",
     "sphinx.ext.napoleon",
     "sphinx.ext.viewcode",
 ]
+
+source_suffix = {".md": "markdown", ".rst": "restructuredtext"}
 
 autodoc_default_options = {
     "members": True,
