@@ -6,7 +6,7 @@
 # `uses:` actions cannot run there and the repository is cloned with git.
 #
 # Required repository secrets:
-#   FORGEJO_PACKAGES_TOKEN  - personal access token with the write:package scope
+#   PACKAGES_TOKEN          - personal access token with the write:package scope
 #                             for a user who can write packages of the `Scietex`
 #                             organisation.
 #   DEVPI_USER / DEVPI_PASSWORD - devpi credentials allowed to upload to the
@@ -62,15 +62,15 @@ jobs:
           twine check dist/*
       - name: Publish to the Forgejo package registry
         env:
-          FORGEJO_PACKAGES_TOKEN: ${{ secrets.FORGEJO_PACKAGES_TOKEN }}
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
         run: |
-          if [ -z "${FORGEJO_PACKAGES_TOKEN:-}" ]; then
-            echo "::error::FORGEJO_PACKAGES_TOKEN secret is not set" >&2
+          if [ -z "${PACKAGES_TOKEN:-}" ]; then
+            echo "::error::PACKAGES_TOKEN secret is not set" >&2
             exit 1
           fi
           twine upload --non-interactive \
             --repository-url "https://git.buro-nts.ru/api/packages/Scietex/pypi/" \
-            -u token -p "${FORGEJO_PACKAGES_TOKEN}" dist/*
+            -u token -p "${PACKAGES_TOKEN}" dist/*
       - name: Publish to pypi.buro-nts.ru
         env:
           DEVPI_USER: ${{ secrets.DEVPI_USER }}
