@@ -1,0 +1,159 @@
+# Run the checks, build the distributions, publish them to the Forgejo package
+# registry and to pypi.buro-nts.ru, then create the Forgejo release from the
+# matching CHANGELOG.md section.
+#
+# Required repository secrets:
+#   FORGEJO_PACKAGES_TOKEN  - personal access token with the write:package scope
+#                             for a user who has write access to the packages of
+#                             the `Scietex` organisation.
+#   DEVPI_USER / DEVPI_PASSWORD - credentials of the devpi user allowed to
+#                             upload to the `scietex/private` index.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  test:
+    runs-on: amd64
+    container:
+      image: python:3.12-bookworm
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test,lint]"
+      - name: Check formatting with ruff
+        run: ruff format --check src tests
+      - name: Lint with ruff
+        run: ruff check src tests
+      - name: Type check with ty
+        run: ty check src
+      - name: Test with pytest
+        run: pytest -q
+
+  build:
+    needs: test
+    runs-on: amd64
+    container:
+      image: python:3.12-bookworm
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+      - name: Upload distribution artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  deploy:
+    needs: build
+    runs-on: amd64
+    container:
+      image: python:3.12-bookworm
+    steps:
+      - name: Download distribution artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - name: Install twine
+        run: |
+          python -m pip install --upgrade pip twine
+      - name: Publish to the Forgejo package registry
+        env:
+          FORGEJO_PACKAGES_TOKEN: ${{ secrets.FORGEJO_PACKAGES_TOKEN }}
+        run: |
+          if [ -z "${FORGEJO_PACKAGES_TOKEN:-}" ]; then
+            echo "::error::FORGEJO_PACKAGES_TOKEN secret is not set" >&2
+            exit 1
+          fi
+          twine upload --non-interactive \
+            --repository-url "https://git.buro-nts.ru/api/packages/Scietex/pypi/" \
+            -u token -p "${FORGEJO_PACKAGES_TOKEN}" dist/*
+      - name: Publish to pypi.buro-nts.ru
+        env:
+          DEVPI_USER: ${{ secrets.DEVPI_USER }}
+          DEVPI_PASSWORD: ${{ secrets.DEVPI_PASSWORD }}
+        run: |
+          if [ -z "${DEVPI_USER:-}" ] || [ -z "${DEVPI_PASSWORD:-}" ]; then
+            echo "::error::DEVPI_USER or DEVPI_PASSWORD secret is not set" >&2
+            exit 1
+          fi
+          twine upload --non-interactive \
+            --repository-url "https://pypi.buro-nts.ru/scietex/private/" \
+            -u "${DEVPI_USER}" -p "${DEVPI_PASSWORD}" dist/*
+
+  release:
+    needs: deploy
+    runs-on: amd64
+    container:
+      image: python:3.12-bookworm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build release notes from the changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { in_section = 1; next }
+            in_section && /^## / { exit }
+            in_section { print }
+          ' CHANGELOG.md > release-notes.md
+          sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' release-notes.md
+          sed -i '/./,$!d' release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "CHANGELOG.md has no section for $version" >&2
+            exit 1
+          fi
+      - name: Create the Forgejo release
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          token = os.environ["FORGEJO_TOKEN"]
+          body = open("release-notes.md", encoding="utf-8").read()
+          api = "https://git.buro-nts.ru/api/v1/repos/Scietex/scietex.vxi11/releases"
+          headers = {"Authorization": f"token {token}", "Content-Type": "application/json"}
+
+          def call(method, url, payload):
+              req = urllib.request.Request(
+                  url, data=json.dumps(payload).encode(), headers=headers, method=method
+              )
+              with urllib.request.urlopen(req) as resp:
+                  return json.load(resp)
+
+          try:
+              existing = urllib.request.urlopen(
+                  urllib.request.Request(f"{api}/tags/{tag}", headers=headers)
+              )
+              release = json.load(existing)
+              call("PATCH", f"{api}/{release['id']}", {"name": tag, "body": body})
+              print(f"Updated existing release {tag}")
+          except urllib.error.HTTPError as exc:
+              if exc.code != 404:
+                  raise
+              call("POST", api, {
+                  "tag_name": tag,
+                  "target_commitish": "main",
+                  "name": tag,
+                  "body": body,
+                  "draft": False,
+                  "prerelease": False,
+              })
+              print(f"Created release {tag}")
+          PY
